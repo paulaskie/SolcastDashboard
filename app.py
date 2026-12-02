@@ -3511,7 +3511,7 @@ def _render_openmeteo_forecast_revisions():
         st.info("Forecast revision history starts after the next Open-Meteo refresh.")
     else:
         revision_counts = openmeteo_forecast_snapshots.groupby("local_date")["fetched_at_utc"].nunique()
-        revision_dates = sorted(revision_counts[revision_counts >= 2].index)
+        revision_dates = sorted(revision_counts[revision_counts >= 1].index)
         if not revision_dates:
             snapshot_count = openmeteo_forecast_snapshots["fetched_at_utc"].nunique()
             st.info(
@@ -3533,6 +3533,8 @@ def _render_openmeteo_forecast_revisions():
             if total_revision_count > 10:
                 run_stamps = run_stamps[-10:]
                 st.caption(f"Showing the 10 most recent of {total_revision_count} saved forecasts for this day.")
+            elif total_revision_count == 1:
+                st.caption("Showing the single saved forecast for this day; refresh again to compare revisions.")
             else:
                 st.caption(f"Comparing {total_revision_count} saved forecasts for this day; each line is labeled by fetch time.")
             revision_fig = go.Figure()
