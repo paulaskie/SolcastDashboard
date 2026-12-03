@@ -33,7 +33,7 @@ if archive_end_date < archive_start_date:
 
 # Setup the Open-Meteo API client with cache and retry on error
 cache_session = requests_cache.CachedSession('.cache', expire_after = 0)
-retry_session = retry(cache_session, retries = 2, backoff_factor = 0.2)
+retry_session = retry(cache_session, retries = 5, backoff_factor = 0.2)
 openmeteo = openmeteo_requests.Client(session = retry_session)
 
 # Make sure all required weather variables are listed here
