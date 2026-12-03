@@ -17,6 +17,7 @@ APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
 DB_PATH = Path(os.getenv("SOLCAST_DB_PATH", str(APP_DIR / "solcast_history.sqlite3")))
 LOCATION_LATITUDE = -32.9295
 LOCATION_LONGITUDE = 151.7801
+OPENMETEO_REQUEST_TIMEOUT_SECONDS = 60
 
 archive_parser = argparse.ArgumentParser(description="Fetch Open-Meteo satellite archive and forecast data.")
 default_archive_end_date = pd.Timestamp.now(tz="Australia/Sydney").date() - pd.Timedelta(days=1)
@@ -32,7 +33,7 @@ if archive_end_date < archive_start_date:
 
 # Setup the Open-Meteo API client with cache and retry on error
 cache_session = requests_cache.CachedSession('.cache', expire_after = 0)
-retry_session = retry(cache_session, retries = 5, backoff_factor = 0.2)
+retry_session = retry(cache_session, retries = 2, backoff_factor = 0.2)
 openmeteo = openmeteo_requests.Client(session = retry_session)
 
 # Make sure all required weather variables are listed here
@@ -52,11 +53,15 @@ params = {
 	# The satellite archive is published with a delay and currently ends at yesterday.
 	"end_date": archive_end_date.isoformat(),
 }
-responses = openmeteo.weather_api(url, params = params)
+responses = openmeteo.weather_api(
+	url, params=params, timeout=OPENMETEO_REQUEST_TIMEOUT_SECONDS,
+)
 
 # Fetch east-facing GTI separately; Open-Meteo accepts one azimuth per request.
 east_params = {**params, "hourly": ["global_tilted_irradiance"], "azimuth": -90}
-east_response = openmeteo.weather_api(url, params=east_params)[0]
+east_response = openmeteo.weather_api(
+	url, params=east_params, timeout=OPENMETEO_REQUEST_TIMEOUT_SECONDS,
+)[0]
 east_hourly = east_response.Hourly()
 east_hourly_dataframe = pd.DataFrame({
 	"date": pd.date_range(
@@ -309,12 +314,18 @@ forecast_params = {
 	"start_date": forecast_start_date.isoformat(),
 	"end_date": (forecast_start_date + pd.Timedelta(days=7)).isoformat(),
 }
-forecast_response = openmeteo.weather_api(forecast_url, params=forecast_params)[0]
+forecast_response = openmeteo.weather_api(
+	forecast_url, params=forecast_params,
+	timeout=OPENMETEO_REQUEST_TIMEOUT_SECONDS,
+)[0]
 east_forecast_params = {
 	**forecast_params, "minutely_15": ["global_tilted_irradiance"],
 	"daily": [], "azimuth": -90,
 }
-east_forecast_response = openmeteo.weather_api(forecast_url, params=east_forecast_params)[0]
+east_forecast_response = openmeteo.weather_api(
+	forecast_url, params=east_forecast_params,
+	timeout=OPENMETEO_REQUEST_TIMEOUT_SECONDS,
+)[0]
 
 forecast_minutely_15 = forecast_response.Minutely15()
 forecast_minutely_15_times = pd.date_range(
@@ -543,6 +554,7 @@ historical_forecast_params = {
 }
 historical_forecast_response = openmeteo.weather_api(
 	historical_forecast_url, params=historical_forecast_params,
+	timeout=OPENMETEO_REQUEST_TIMEOUT_SECONDS,
 )[0]
 historical_forecast_hourly = historical_forecast_response.Hourly()
 historical_forecast_times = pd.date_range(
@@ -564,6 +576,7 @@ historical_forecast_east_params = {
 }
 historical_forecast_east_response = openmeteo.weather_api(
 	historical_forecast_url, params=historical_forecast_east_params,
+	timeout=OPENMETEO_REQUEST_TIMEOUT_SECONDS,
 )[0]
 historical_forecast_east_hourly = historical_forecast_east_response.Hourly()
 historical_forecast_east_times = pd.date_range(

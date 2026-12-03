@@ -1274,7 +1274,7 @@ if openmeteo_refresh_clicked and openmeteo_end_date >= openmeteo_start_date:
             ])
             result = subprocess.run(
                 command,
-                cwd=APP_DIR, capture_output=True, text=True, timeout=300,
+                cwd=APP_DIR, capture_output=True, text=True, timeout=600,
             )
         if result.returncode:
             details = result.stderr.strip() or result.stdout.strip() or "Open-Meteo refresh failed."
