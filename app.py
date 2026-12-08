@@ -2809,10 +2809,6 @@ def _render_solcast_power_by_time():
         solcast_full_day_intervals["period_hours"],
         chosen_date,
     ):
-        solcast_full_day_intervals = mask_solar_curtailment_periods(
-            solcast_full_day_intervals, "period_end_utc", "energy_kwh",
-            solcast_curtailment_windows, period_hours_column="period_hours",
-        ).dropna(subset=["energy_kwh"])
         solcast_full_day_estimate_kwh = pd.to_numeric(
             solcast_full_day_intervals["energy_kwh"], errors="coerce",
         ).sum()
@@ -2833,7 +2829,7 @@ def _render_solcast_power_by_time():
         "Full-day Solcast estimate" + (f" · {solcast_generated_date}" if solcast_generated_date else ""),
         f"{solcast_full_day_estimate_kwh:.2f} kWh" if solcast_full_day_estimate_kwh is not None else "—",
         help=(
-            (solcast_full_day_basis + "; intervals overlapping solar curtailment are excluded.")
+            (solcast_full_day_basis + "; includes intervals overlapping solar curtailment.")
             if solcast_full_day_basis
             else "Full-day Solcast data is incomplete or unavailable for the selected date."
         ),
@@ -3163,15 +3159,6 @@ def _render_openmeteo_power_by_time():
             if intervals_cover_full_local_day(
                 sample_ends, [interval_hours] * len(sample_ends), openmeteo_chosen_date,
             ):
-                full_day_frame = full_day_frame.copy()
-                full_day_frame["_interval_end_local"] = (
-                    full_day_frame["time_local"] + pd.to_timedelta(interval_hours, unit="h")
-                )
-                full_day_frame = mask_solar_curtailment_periods(
-                    full_day_frame, "_interval_end_local", "openmeteo_power_kw",
-                    openmeteo_curtailment_windows,
-                    period_duration=pd.to_timedelta(interval_hours, unit="h"),
-                )
                 full_day_estimate_kwh = (
                     pd.to_numeric(full_day_frame["openmeteo_power_kw"], errors="coerce").sum()
                     * interval_hours
@@ -3184,7 +3171,7 @@ def _render_openmeteo_power_by_time():
         (f"Full-day Open-Meteo {full_day_source.lower()}" if full_day_source else "Full-day Open-Meteo estimate")
         + (f" · {openmeteo_generated_date}" if openmeteo_generated_date else ""),
         f"{full_day_estimate_kwh:.2f} kWh" if full_day_estimate_kwh is not None else "—",
-        help="Full-day energy from the historical forecast, live forecast, or satellite archive, excluding periods overlapping solar curtailment. Shows a dash if any part of the selected local day is missing.",
+        help="Full-day energy from the historical forecast, live forecast, or satellite archive, including periods overlapping solar curtailment. Shows a dash if any part of the selected local day is missing.",
     )
     metric_cols[1].metric(
         "Open-Meteo forecast energy (matched periods)",
