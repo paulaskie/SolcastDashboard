@@ -704,6 +704,63 @@ def intervals_cover_full_local_day(period_end_utc, period_hours, local_date):
             return True
     return False
 
+def uncovered_forecast_intervals(actual_intervals, forecast_intervals):
+    """Keep only forecast interval portions not already covered by actuals."""
+    actual_windows = []
+    for row in actual_intervals.itertuples(index=False):
+        end = pd.to_datetime(row.period_end_utc, utc=True, errors="coerce")
+        hours = pd.to_numeric(row.period_hours, errors="coerce")
+        if pd.isna(end) or pd.isna(hours) or hours <= 0:
+            continue
+        actual_windows.append((end - pd.to_timedelta(hours, unit="h"), end))
+
+    merged_actual_windows = []
+    for start, end in sorted(actual_windows):
+        if merged_actual_windows and start <= merged_actual_windows[-1][1]:
+            previous_start, previous_end = merged_actual_windows[-1]
+            merged_actual_windows[-1] = (previous_start, max(previous_end, end))
+        else:
+            merged_actual_windows.append((start, end))
+
+    uncovered_rows = []
+    for _, row in forecast_intervals.iterrows():
+        end = pd.to_datetime(row["period_end_utc"], utc=True, errors="coerce")
+        hours = pd.to_numeric(row["period_hours"], errors="coerce")
+        energy = pd.to_numeric(row["energy_kwh"], errors="coerce")
+        if pd.isna(end) or pd.isna(hours) or hours <= 0 or pd.isna(energy):
+            continue
+
+        start = end - pd.to_timedelta(hours, unit="h")
+        cursor = start
+        for actual_start, actual_end in merged_actual_windows:
+            if actual_end <= cursor:
+                continue
+            if actual_start >= end:
+                break
+            uncovered_end = min(actual_start, end)
+            if cursor < uncovered_end:
+                uncovered_rows.append(
+                    _forecast_interval_portion(row, cursor, uncovered_end, start, end, energy)
+                )
+            cursor = max(cursor, min(actual_end, end))
+            if cursor >= end:
+                break
+        if cursor < end:
+            uncovered_rows.append(
+                _forecast_interval_portion(row, cursor, end, start, end, energy)
+            )
+
+    return pd.DataFrame(uncovered_rows, columns=forecast_intervals.columns)
+
+def _forecast_interval_portion(row, start, end, interval_start, interval_end, energy):
+    portion = row.copy()
+    portion_hours = (end - start).total_seconds() / 3600
+    interval_hours = (interval_end - interval_start).total_seconds() / 3600
+    portion["period_end_utc"] = end
+    portion["period_hours"] = portion_hours
+    portion["energy_kwh"] = energy * portion_hours / interval_hours
+    return portion
+
 def daily_forecast_summary(solcast_forecast, openmeteo_historical, openmeteo_forecast, current_date):
     """Use Solcast for today and tomorrow; fill later incomplete days from Open-Meteo."""
     tomorrow_date = (pd.Timestamp(current_date) + pd.DateOffset(days=1)).date().isoformat()
@@ -2473,28 +2530,24 @@ else:
         (actuals["period_end_utc"] > solcast_day_start)
         & (actuals["period_end_utc"] <= solcast_day_end)
     ].copy()
-solcast_full_day_estimate_kwh = None
-solcast_full_day_basis = ""
-solcast_generated_date = None
-actual_period_ends = set(pd.to_datetime(solcast_full_day_actuals["period_end_utc"], utc=True))
-forecast_period_ends = pd.to_datetime(solcast_full_day_forecast["period_end_utc"], utc=True)
-uncovered_forecast = solcast_full_day_forecast.loc[~forecast_period_ends.isin(actual_period_ends)]
-solcast_full_day_intervals = pd.concat([
-    solcast_full_day_actuals[["period_end_utc", "period_hours", "energy_kwh"]],
-    uncovered_forecast[["period_end_utc", "period_hours", "energy_kwh"]],
-], ignore_index=True)
-if not solcast_full_day_intervals.empty and intervals_cover_full_local_day(
-    solcast_full_day_intervals["period_end_utc"],
-    solcast_full_day_intervals["period_hours"],
-    chosen_date,
-):
-    solcast_full_day_estimate_kwh = pd.to_numeric(
-        solcast_full_day_intervals["energy_kwh"], errors="coerce",
-    ).sum()
-    solcast_source_timestamps = pd.concat([
-        solcast_full_day_actuals["downloaded_at_utc"],
-        uncovered_forecast["downloaded_at_utc"],
+    solcast_full_day_estimate_kwh = None
+    solcast_full_day_basis = ""
+    solcast_generated_date = None
+    uncovered_forecast = uncovered_forecast_intervals(
+        solcast_full_day_actuals, solcast_full_day_forecast,
+    )
+    solcast_full_day_intervals = pd.concat([
+        solcast_full_day_actuals[["period_end_utc", "period_hours", "energy_kwh"]],
+        uncovered_forecast[["period_end_utc", "period_hours", "energy_kwh"]],
     ], ignore_index=True)
+    solcast_source_timestamps = pd.concat(
+        [
+            frame["downloaded_at_utc"]
+            for frame in (solcast_full_day_actuals, uncovered_forecast)
+            if "downloaded_at_utc" in frame
+        ],
+        ignore_index=True,
+    )
     solcast_generated_date = generated_date_label(solcast_source_timestamps)
     if not solcast_full_day_actuals.empty and not uncovered_forecast.empty:
         solcast_full_day_basis = "Solcast estimated actuals plus forecasts for uncovered intervals"
