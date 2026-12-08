@@ -2530,16 +2530,24 @@ else:
         (actuals["period_end_utc"] > solcast_day_start)
         & (actuals["period_end_utc"] <= solcast_day_end)
     ].copy()
-    solcast_full_day_estimate_kwh = None
-    solcast_full_day_basis = ""
-    solcast_generated_date = None
-    uncovered_forecast = uncovered_forecast_intervals(
-        solcast_full_day_actuals, solcast_full_day_forecast,
-    )
-    solcast_full_day_intervals = pd.concat([
-        solcast_full_day_actuals[["period_end_utc", "period_hours", "energy_kwh"]],
-        uncovered_forecast[["period_end_utc", "period_hours", "energy_kwh"]],
-    ], ignore_index=True)
+solcast_full_day_estimate_kwh = None
+solcast_full_day_basis = ""
+solcast_generated_date = None
+uncovered_forecast = uncovered_forecast_intervals(
+    solcast_full_day_actuals, solcast_full_day_forecast,
+)
+solcast_full_day_intervals = pd.concat([
+    solcast_full_day_actuals[["period_end_utc", "period_hours", "energy_kwh"]],
+    uncovered_forecast[["period_end_utc", "period_hours", "energy_kwh"]],
+], ignore_index=True)
+if not solcast_full_day_intervals.empty and intervals_cover_full_local_day(
+    solcast_full_day_intervals["period_end_utc"],
+    solcast_full_day_intervals["period_hours"],
+    chosen_date,
+):
+    solcast_full_day_estimate_kwh = pd.to_numeric(
+        solcast_full_day_intervals["energy_kwh"], errors="coerce",
+    ).sum()
     solcast_source_timestamps = pd.concat(
         [
             frame["downloaded_at_utc"]
