@@ -3623,27 +3623,26 @@ _render_openmeteo_forecast_revisions()
 def _render_openmeteo_winter_energy():
     st.subheader("Open-Meteo winter daily energy estimate")
     st.caption(
-        "Daily satellite archive estimates for June-August 2026. Partial days are "
-        "included. Hover over a bar to see its daylight data completeness."
+        "Select a date range to compare daily satellite archive estimates with the "
+        "average of the 30 preceding days. Partial days are included."
     )
-    winter_archive = (
-        openmeteo_hourly[
-            openmeteo_hourly["local_date"].between("2026-06-01", "2026-08-31")
-        ].copy()
-        if not openmeteo_hourly.empty else pd.DataFrame()
-    )
-    winter_daily_rows = []
-    winter_sample_spacing = (
-        winter_archive["time_local"].drop_duplicates().sort_values()
+    archive = openmeteo_hourly.copy() if not openmeteo_hourly.empty else pd.DataFrame()
+    if archive.empty:
+        st.info("No Open-Meteo satellite archive data is available.")
+        return
+
+    daily_rows = []
+    sample_spacing = (
+        archive["time_local"].drop_duplicates().sort_values()
         .diff().dt.total_seconds().median() / 3600
-        if not winter_archive.empty else float("nan")
+        if not archive.empty else float("nan")
     )
     daily_weather = (
         openmeteo_daily.set_index("local_date").to_dict("index")
         if not openmeteo_daily.empty else {}
     )
-    if pd.notna(winter_sample_spacing) and winter_sample_spacing > 0:
-        for local_date, day_rows in winter_archive.groupby("local_date"):
+    if pd.notna(sample_spacing) and sample_spacing > 0:
+        for local_date, day_rows in archive.groupby("local_date"):
             day_rows = day_rows.sort_values("time_local")
             day_start = pd.Timestamp(local_date).tz_localize(TZ_NAME)
             day_end = day_start + pd.DateOffset(days=1)
@@ -3658,7 +3657,7 @@ def _render_openmeteo_winter_energy():
             for sample_time in day_rows["time_local"]:
                 interval_start = max(sample_time, day_start)
                 interval_end = min(
-                    sample_time + pd.Timedelta(hours=winter_sample_spacing), day_end,
+                    sample_time + pd.Timedelta(hours=sample_spacing), day_end,
                 )
                 if daylight_seconds is not None:
                     overlap_start = max(interval_start, sunrise)
@@ -3671,58 +3670,107 @@ def _render_openmeteo_winter_energy():
                 min(100.0, covered_daylight_seconds / daylight_seconds * 100)
                 if daylight_seconds else None
             )
-            winter_daily_rows.append({
+            daily_rows.append({
                 "local_date": local_date,
                 "estimate_kwh": (
                     pd.to_numeric(day_rows["openmeteo_power_kw"], errors="coerce").sum()
-                    * winter_sample_spacing
+                    * sample_spacing
                 ),
                 "daylight_completeness_pct": completeness_pct,
             })
-    winter_daily_estimates = pd.DataFrame(
-        winter_daily_rows,
+    daily_estimates = pd.DataFrame(
+        daily_rows,
         columns=["local_date", "estimate_kwh", "daylight_completeness_pct"],
     )
-    winter_month_cols = st.columns(3)
-    for column, (month_name, month_prefix) in zip(
-        winter_month_cols,
-        (("June", "2026-06"), ("July", "2026-07"), ("August", "2026-08")),
-    ):
-        month_total = pd.to_numeric(
-            winter_daily_estimates.loc[
-                winter_daily_estimates["local_date"].str.startswith(month_prefix),
-                "estimate_kwh",
-            ],
-            errors="coerce",
-        ).sum(min_count=1)
-        column.metric(
-            f"{month_name} estimated energy",
-            f"{month_total:.1f} kWh" if pd.notna(month_total) else "—",
-            help="Sum of the available daily satellite estimates; partial days are included.",
+    if daily_estimates.empty:
+        st.info("No Open-Meteo satellite archive data is available.")
+        return
+
+    daily_estimates["date"] = pd.to_datetime(daily_estimates["local_date"])
+    daily_estimates = daily_estimates.sort_values("date")
+    daily_estimates["rolling_30_day_average"] = (
+        daily_estimates.set_index("date")["estimate_kwh"]
+        .rolling("30D", closed="left", min_periods=30)
+        .mean()
+        .to_numpy()
+    )
+
+    available_min = daily_estimates["date"].min().date()
+    available_max = daily_estimates["date"].max().date()
+    default_start = max(available_min, pd.Timestamp("2026-06-01").date())
+    default_end = min(available_max, pd.Timestamp("2026-08-31").date())
+    if default_start > default_end:
+        default_start, default_end = available_min, available_max
+
+    selected_dates = st.date_input(
+        "Date range",
+        value=(default_start, default_end),
+        min_value=available_min,
+        max_value=available_max,
+        key="openmeteo_winter_date_range",
+    )
+    if not isinstance(selected_dates, tuple) or len(selected_dates) != 2:
+        st.info("Select both a start and end date.")
+        return
+
+    range_start, range_end = selected_dates
+    selected_estimates = daily_estimates[
+        daily_estimates["date"].between(
+            pd.Timestamp(range_start), pd.Timestamp(range_end),
         )
-    if winter_daily_estimates.empty:
-        st.info("No Open-Meteo satellite archive data is available for winter 2026.")
-    else:
-        winter_dates = pd.to_datetime(winter_daily_estimates["local_date"])
-        winter_fig = go.Figure(go.Bar(
-            x=winter_dates,
-            y=winter_daily_estimates["estimate_kwh"],
-            name="Open-Meteo satellite estimate",
-            marker_color="#7b61a8",
-            customdata=winter_daily_estimates[["daylight_completeness_pct"]],
-            hovertemplate=(
-                "%{x|%d %b %Y}<br>Available estimate: %{y:.2f} kWh"
-                "<br>Daylight coverage: %{customdata[0]:.1f}%<extra></extra>"
-            ),
-        ))
-        winter_fig.update_layout(
-            xaxis_title="Date (Sydney)", yaxis_title="Available estimate (kWh)",
-            margin=dict(l=10, r=10, t=20, b=10),
-        )
-        winter_fig.update_xaxes(
-            tickformat="%d %b", dtick=7 * 24 * 60 * 60 * 1000,
-        )
-        st.plotly_chart(winter_fig, width="stretch")
+    ].copy()
+    if selected_estimates.empty:
+        st.info("No Open-Meteo satellite archive data is available for this date range.")
+        return
+
+    selected_total = pd.to_numeric(
+        selected_estimates["estimate_kwh"], errors="coerce",
+    ).sum(min_count=1)
+    selected_daily_average = pd.to_numeric(
+        selected_estimates["estimate_kwh"], errors="coerce",
+    ).mean()
+    metric_cols = st.columns(2)
+    metric_cols[0].metric(
+        "Selected range estimated energy",
+        f"{selected_total:.1f} kWh" if pd.notna(selected_total) else "—",
+        help="Sum of the available daily satellite estimates; partial days are included.",
+    )
+    metric_cols[1].metric(
+        "Selected average daily energy",
+        f"{selected_daily_average:.1f} kWh"
+        if pd.notna(selected_daily_average) else "—",
+    )
+
+    winter_fig = go.Figure(go.Bar(
+        x=selected_estimates["date"],
+        y=selected_estimates["estimate_kwh"],
+        name="Open-Meteo satellite estimate",
+        marker_color="#7b61a8",
+        customdata=selected_estimates[["daylight_completeness_pct"]],
+        hovertemplate=(
+            "%{x|%d %b %Y}<br>Available estimate: %{y:.2f} kWh"
+            "<br>Daylight coverage: %{customdata[0]:.1f}%<extra></extra>"
+        ),
+    ))
+    winter_fig.add_trace(go.Scatter(
+        x=selected_estimates["date"],
+        y=selected_estimates["rolling_30_day_average"],
+        mode="lines",
+        name="30-day prior rolling average",
+        line=dict(color="#2a9d8f", width=2),
+        hovertemplate=(
+            "%{x|%d %b %Y}<br>30-day prior average: %{y:.2f} kWh"
+            "<extra></extra>"
+        ),
+    ))
+    winter_fig.update_layout(
+        xaxis_title="Date (Sydney)", yaxis_title="Available estimate (kWh)",
+        margin=dict(l=10, r=10, t=20, b=10), hovermode="x unified",
+    )
+    winter_fig.update_xaxes(
+        tickformat="%d %b", dtick=7 * 24 * 60 * 60 * 1000,
+    )
+    st.plotly_chart(winter_fig, width="stretch")
 
 
 _render_openmeteo_winter_energy()
