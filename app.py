@@ -3621,7 +3621,7 @@ _render_openmeteo_forecast_revisions()
 @st.fragment
 @log_performance
 def _render_openmeteo_winter_energy():
-    st.subheader("Open-Meteo winter daily energy estimate")
+    st.subheader("Open-Meteo daily energy estimate")
     st.caption(
         "Select a date range to compare daily satellite archive estimates with the "
         "average of the 30 preceding days. Partial days are included."
