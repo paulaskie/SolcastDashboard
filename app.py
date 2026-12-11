@@ -1209,6 +1209,7 @@ st.title("☀️ Solar Forecast Dashboard")
 st.caption("Rooftop PV forecast · Daily energy estimates in Australia/Sydney time")
 
 upload_local_turso_clicked = False
+pull_local_turso_clicked = False
 with st.sidebar:
     st.header("Controls")
     database_label = (
@@ -1285,6 +1286,10 @@ with st.sidebar:
 
     if turso_configured() and not turso_enabled():
         with st.expander("Database sync"):
+            pull_local_turso_clicked = st.button(
+                "Pull latest database from Turso",
+                width="stretch",
+            )
             upload_local_turso_clicked = st.button(
                 "Upload local database to Turso",
                 width="stretch",
@@ -1316,6 +1321,23 @@ if upload_local_turso_clicked:
             st.success("Turso is up to date; no new or changed rows needed uploading.")
     except Exception as error:
         st.error(f"Could not upload local database to Turso: {error}")
+
+if pull_local_turso_clicked:
+    try:
+        from database import pull_turso_snapshot
+
+        with st.spinner("Pulling latest database from Turso…"):
+            snapshot_rows = pull_turso_snapshot(DB_PATH)
+        pulled_count = sum(snapshot_rows.values())
+        st.session_state["turso_pull_message"] = (
+            f"Pulled {pulled_count:,} rows across {len(snapshot_rows)} tables from Turso."
+        )
+        st.rerun()
+    except Exception as error:
+        st.error(f"Could not pull the latest database from Turso: {error}")
+
+if st.session_state.get("turso_pull_message"):
+    st.success(st.session_state.pop("turso_pull_message"))
 
 if openmeteo_refresh_clicked and openmeteo_end_date >= openmeteo_start_date:
     try:
