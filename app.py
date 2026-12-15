@@ -841,6 +841,20 @@ def load_openmeteo_daily():
         "local_date", "sunrise_local", "sunset_local", "daylight_duration", "daylight_hours",
     ]]
 
+def load_openmeteo_max_date():
+    conn = connect_db()
+    try:
+        row = conn.execute(
+            "SELECT MAX(date_local) FROM openmeteo_estimate_daily "
+            "WHERE location_key = (SELECT location_key FROM openmeteo_estimate_daily "
+            "ORDER BY fetched_at_utc DESC LIMIT 1)"
+        ).fetchone()
+    except DB_OPERATIONAL_ERRORS:
+        return None
+    finally:
+        conn.close()
+    return pd.Timestamp(row[0]).date() if row and row[0] else None
+
 def prepare_openmeteo_estimates(weather):
     if weather.empty:
         return weather
@@ -1228,6 +1242,7 @@ with st.sidebar:
         openmeteo_latest_archive_date = (
             pd.Timestamp.now(tz=TZ_NAME).date() - timedelta(days=1)
         )
+        openmeteo_max_date = load_openmeteo_max_date()
         openmeteo_default_start_date = openmeteo_latest_archive_date - timedelta(days=12)
         with st.form("openmeteo_refresh_form"):
             openmeteo_start_date = st.date_input(
@@ -1242,6 +1257,18 @@ with st.sidebar:
                 "Refresh archive and forecast", width="stretch",
                 help="Refreshes the selected satellite archive and historical forecast dates, then fetches a 7-day weather forecast.",
             )
+        openmeteo_retrieve_clicked = st.button(
+            "Retrieve missing data to current",
+            width="stretch",
+            disabled=(
+                openmeteo_max_date is None
+                or openmeteo_max_date >= openmeteo_latest_archive_date
+            ),
+            help=(
+                "Retrieves from the latest saved Open-Meteo date through the latest "
+                "available archive date."
+            ),
+        )
 
     with st.expander("Sigen actuals"):
         with st.form("sigen_update_form"):
@@ -1502,6 +1529,40 @@ openmeteo_historical_forecast_hourly = apply_openmeteo_performance_ratio(
     openmeteo_historical_forecast_hourly, openmeteo_performance_ratio,
 )
 openmeteo_daily = load_openmeteo_daily()
+if openmeteo_retrieve_clicked:
+    try:
+        with st.spinner(
+            f"Retrieving Open-Meteo archive from {openmeteo_max_date} to "
+            f"{openmeteo_latest_archive_date}…"
+        ):
+            command = ([sys.executable, "--openmeteo"] if getattr(sys, "frozen", False)
+                       else [sys.executable, str(APP_DIR / "openmeteo.py")])
+            command.extend([
+                "--start-date", openmeteo_max_date.isoformat(),
+                "--end-date", openmeteo_latest_archive_date.isoformat(),
+            ])
+            result = subprocess.run(
+                command,
+                cwd=APP_DIR, capture_output=True, text=True, timeout=600,
+            )
+        if result.returncode:
+            details = result.stderr.strip() or result.stdout.strip() or "Open-Meteo retrieval failed."
+            st.error(details)
+        else:
+            if turso_configured() and not turso_enabled():
+                from migrate_to_turso import upload_to_turso
+
+                upload_to_turso(DB_PATH)
+            st.session_state["openmeteo_retrieval_message"] = (
+                f"Open-Meteo archive retrieved from {openmeteo_max_date} to "
+                f"{openmeteo_latest_archive_date}."
+            )
+            st.rerun()
+    except Exception as error:
+        st.error(f"Could not retrieve Open-Meteo data: {error}")
+
+if st.session_state.get("openmeteo_retrieval_message"):
+    st.success(st.session_state.pop("openmeteo_retrieval_message"))
 amber_prices = load_amber_prices()
 
 
