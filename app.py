@@ -1531,6 +1531,18 @@ openmeteo_historical_forecast_hourly = apply_openmeteo_performance_ratio(
 openmeteo_daily = load_openmeteo_daily()
 if openmeteo_retrieve_clicked:
     try:
+        if turso_configured() and not turso_enabled():
+            from database import pull_turso_snapshot
+
+            pull_turso_snapshot(DB_PATH)
+        openmeteo_max_date = load_openmeteo_max_date()
+        if openmeteo_max_date is None:
+            raise RuntimeError("No saved Open-Meteo archive date is available.")
+        if openmeteo_max_date >= openmeteo_latest_archive_date:
+            st.session_state["openmeteo_retrieval_message"] = (
+                "Open-Meteo archive is already current."
+            )
+            st.rerun()
         with st.spinner(
             f"Retrieving Open-Meteo archive from {openmeteo_max_date} to "
             f"{openmeteo_latest_archive_date}…"
